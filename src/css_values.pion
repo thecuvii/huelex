@@ -1,0 +1,128 @@
+#derive(Eq)
+enum Dimension {
+  Number
+  Percent
+  Angle
+  Missing
+}
+
+val struct Measure {
+  value : Double
+  dim : Dimension
+}
+
+fn Measure::channel(self : Measure, scale : Double) -> Option[Double] {
+  match self.dim {
+    Angle => None
+    Percent => Some(self.value / 100.0 * scale)
+    _ => Some(self.value)
+  }
+}
+
+fn Measure::hue(self : Measure) -> Option[Double] {
+  if self.dim is Percent { None } else { Some(self.value) }
+}
+
+struct Cursor {
+  text : String
+  mut at : Int
+}
+
+fn Cursor::take(self : Cursor, token : String) -> Bool {
+  let end = self.at + token.length()
+  if end > self.text.length() { return false }
+  for i in 0..<token.length() {
+    if self.text[self.at + i] != token[i] { return false }
+  }
+  self.at = end
+  true
+}
+
+fn Cursor::spaces(self : Cursor) -> Bool {
+  let start = self.at
+  while self.at < self.text.length() && self.text[self.at] == 32 { self.at += 1 }
+  self.at > start
+}
+
+fn Cursor::digits(self : Cursor) -> Bool {
+  let start = self.at
+  while self.at < self.text.length() && self.text[self.at] >= 48 && self.text[self.at] <= 57 {
+    self.at += 1
+  }
+  self.at > start
+}
+
+fn Cursor::number(self : Cursor) -> Option[Measure] {
+  let start = self.at
+  let _ = self.take("+") || self.take("-")
+  let integer = self.digits()
+  if self.take(".") {
+    if !self.digits() { return None }
+  } else if !integer { return None }
+  if self.take("e") {
+    let _ = self.take("+") || self.take("-")
+    if !self.digits() { return None }
+  }
+  let value = self.text.slice(start, self.at).to_double()?
+  if !value.is_finite() { return None }
+  if self.take("%") { return Some(Measure::{ value, dim: Percent }) }
+  if self.take("deg") { return Some(Measure::{ value, dim: Angle }) }
+  let scale = if self.take("grad") { 0.9 }
+  else if self.take("rad") { 1.0 / radians_per_degree }
+  else if self.take("turn") { 360.0 }
+  else { return Some(Measure::{ value, dim: Number }) }
+  let angle = value * scale
+  if !angle.is_finite() { return None }
+  Some(Measure::{ value: angle, dim: Angle })
+}
+
+fn Cursor::factor(self : Cursor, depth : Int) -> Option[Measure] {
+  if depth > 16 { return None }
+  if self.take("calc(") || (depth > 0 && self.take("(")) {
+    self.spaces()
+    let result = self.sum(depth + 1)?
+    self.spaces()
+    if !self.take(")") { return None }
+    return Some(result)
+  }
+  if depth == 0 && self.take("none") { return Some(Measure::{ value: 0.0, dim: Missing }) }
+  self.number()
+}
+
+// Keep units until the receiving channel supplies its percentage scale.
+fn Cursor::product(self : Cursor, depth : Int) -> Option[Measure] {
+  let mut result = self.factor(depth)?
+  while self.at < self.text.length() {
+    let end = self.at
+    self.spaces()
+    let divide = self.take("/")
+    if !divide && !self.take("*") {
+      self.at = end
+      break
+    }
+    self.spaces()
+    let rhs = self.factor(depth)?
+    if divide && (rhs.value == 0.0 || !(rhs.dim is Number)) { return None }
+    if !(result.dim is Number) && !(rhs.dim is Number) { return None }
+    let dim = if result.dim is Number { rhs.dim } else { result.dim }
+    let value = if divide { result.value / rhs.value } else { result.value * rhs.value }
+    if !value.is_finite() { return None }
+    result = Measure::{ value, dim }
+  }
+  Some(result)
+}
+
+fn Cursor::sum(self : Cursor, depth : Int) -> Option[Measure] {
+  let mut result = self.product(depth)?
+  while self.spaces() {
+    let subtract = self.take("-")
+    if !subtract && !self.take("+") { break }
+    if !self.spaces() { return None }
+    let rhs = self.product(depth)?
+    if rhs.dim != result.dim { return None }
+    let value = if subtract { result.value - rhs.value } else { result.value + rhs.value }
+    if !value.is_finite() { return None }
+    result = Measure::{ value, dim: result.dim }
+  }
+  Some(result)
+}

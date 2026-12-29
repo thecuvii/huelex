@@ -1,0 +1,60 @@
+struct Variables {
+  values : Option[Map[String, String]]
+  mut remaining : Int
+}
+
+fn property_name(name : String) -> Bool {
+  if !name.starts_with("--") || name.length() < 3 { return false }
+  for i in 2..<name.length() {
+    let c = name[i]
+    if c == 45 || c == 95 || c >= 128 { continue }
+    if (c < 48 || c > 57) && (c < 65 || c > 90) && (c < 97 || c > 122) { return false }
+  }
+  true
+}
+
+// Bound both chained references and repeated expansion of the same variable.
+fn Variables::expand(self : Variables, input : String, depth : Int) -> Option[String] {
+  if depth > 16 || input.length() > self.remaining { return None }
+  self.remaining -= input.length()
+  let p = Cursor::{ text: css_text(input), at: 0 }
+  let sb = StringBuilder::with_capacity(input.length())
+  while p.at < input.length() {
+    if !p.take("var(") {
+      sb.write_byte(input[p.at].to_byte())
+      p.at += 1
+      continue
+    }
+    let start = p.at
+    let mut comma = -1
+    let mut nested = 0
+    while p.at < input.length() {
+      if input[p.at] == 41 {
+        if nested == 0 { break }
+        nested -= 1
+      } else if input[p.at] == 40 { nested += 1 }
+      else if input[p.at] == 44 && nested == 0 && comma < 0 { comma = p.at }
+      p.at += 1
+    }
+    if p.at == input.length() { return None }
+    let key = input.slice(start, if comma < 0 { p.at } else { comma }).trim()
+    if !property_name(key) { return None }
+    let value = match self.values {
+      Some(fields) => fields.get(key)
+      None => None
+    }
+    let replacement = match value {
+      Some(text) => text
+      None => {
+        if comma < 0 { return None }
+        input.slice(comma + 1, p.at)
+      }
+    }
+    // CSS substitutes tokens. A variable cannot be joined to a suffix to form a dimension.
+    sb.write_byte(b' ')
+    sb.write_string(self.expand(replacement, depth + 1)?)
+    sb.write_byte(b' ')
+    p.at += 1
+  }
+  Some(sb.to_string())
+}

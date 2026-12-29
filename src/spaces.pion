@@ -23,14 +23,16 @@ fn unit(v : Double) -> Bool {
   v >= 0.0 && v <= 1.0
 }
 
+fn oklch_source(l : Double, c : Double, h : Double) -> Option[Source] {
+  if !c.is_finite() || c < 0.0 || !h.is_finite() { return None }
+  let angle = degrees(h) * radians_per_degree
+  oklab_source(l, c * angle.cos(), c * angle.sin())
+}
+
 /// Match directly in Oklab, including colors outside the sRGB gamut.
 pub fn from_oklch(l : Double, c : Double, h : Double) -> Option[Swatch] {
-  if !unit(l) || !c.is_finite() || c < 0.0 || !h.is_finite() { return None }
-  if l == 0.0 { return nearest(0) }
-  if l == 1.0 { return nearest(0xFFFFFF) }
-  let angle = degrees(h) * radians_per_degree
-  let q = Lab::{ l, a: c * angle.cos(), b: c * angle.sin() }
-  Some(swatches[nearest_index(q)])
+  let source = oklch_source(l, c, h)?
+  Some(source.swatch())
 }
 
 pub fn Swatch::oklch(self : Swatch) -> Oklch {
@@ -41,24 +43,31 @@ pub fn Swatch::oklch(self : Swatch) -> Oklch {
   Oklch::{ l: p.l, c, h: degrees(p.b.atan2(p.a) / radians_per_degree) }
 }
 
-// The three HSL channels share one triangular wave with phase offsets.
-fn hsl_channel(phase : Double, amplitude : Double, l : Double) -> Double {
+// HSL, HSV and HWB share a triangular wave with different endpoints.
+fn hue_channel(phase : Double, amplitude : Double, midpoint : Double) -> Double {
   let k = phase % 12.0
   let wave = (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-  linearize(l - amplitude * wave)
+  midpoint - amplitude * wave
+}
+
+fn hue_source(h : Double, amplitude : Double, midpoint : Double) -> Source {
+  let phase = degrees(h) / 30.0
+  Srgb(
+    hue_channel(phase, amplitude, midpoint),
+    hue_channel(phase + 8.0, amplitude, midpoint),
+    hue_channel(phase + 4.0, amplitude, midpoint),
+  )
+}
+
+fn hsl_source(h : Double, s : Double, l : Double) -> Option[Source] {
+  if !h.is_finite() || !unit(s) || !unit(l) { return None }
+  Some(hue_source(h, s * l.min(1.0 - l), l))
 }
 
 /// Match HSL without rounding the intermediate sRGB channels to bytes.
 pub fn from_hsl(h : Double, s : Double, l : Double) -> Option[Swatch] {
-  if !h.is_finite() || !unit(s) || !unit(l) { return None }
-  let phase = degrees(h) / 30.0
-  let amplitude = s * l.min(1.0 - l)
-  let q = linear_to_oklab(
-    hsl_channel(phase, amplitude, l),
-    hsl_channel(phase + 8.0, amplitude, l),
-    hsl_channel(phase + 4.0, amplitude, l),
-  )
-  Some(swatches[nearest_index(q)])
+  let source = hsl_source(h, s, l)?
+  Some(source.swatch())
 }
 
 pub fn Swatch::hsl(self : Swatch) -> Hsl {

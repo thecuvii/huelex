@@ -1,0 +1,170 @@
+/// The input's sRGB preview and opacity are independent of its named reference.
+pub struct ParsedColor {
+  pub rgb : Int
+  pub alpha : Double
+  pub swatch : Swatch
+}
+
+// Match before clipping or rounding. Only parse() needs an 8-bit preview.
+enum Source {
+  Srgb(Double, Double, Double)
+  Linear(Double, Double, Double)
+  Perceptual(Oklab)
+}
+
+fn Source::point(self : Source) -> Oklab {
+  match self {
+    Srgb(r, g, b) => linear_to_oklab(linearize(r), linearize(g), linearize(b))
+    Linear(r, g, b) => linear_to_oklab(r, g, b)
+    Perceptual(q) => q
+  }
+}
+
+fn Source::swatch(self : Source) -> Swatch {
+  swatches[nearest_index(self.point())]
+}
+
+fn pack_srgb(r : Double, g : Double, b : Double) -> Int {
+  ((r * 255.0).round().to_int() << 16) |
+  ((g * 255.0).round().to_int() << 8) |
+  (b * 255.0).round().to_int()
+}
+
+fn encode(v : Double) -> Double {
+  if v <= 0.0 { 0.0 }
+  else if v >= 1.0 { 1.0 }
+  else if v <= 0.0031308 { v * 12.92 }
+  else { 1.055 * v.pow(1.0 / 2.4) - 0.055 }
+}
+
+fn pack_linear(r : Double, g : Double, b : Double) -> Option[Int] {
+  if !r.is_finite() || !g.is_finite() || !b.is_finite() { return None }
+  Some(pack_srgb(encode(r), encode(g), encode(b)))
+}
+
+fn Source::preview(self : Source) -> Option[Int] {
+  match self {
+    Srgb(r, g, b) => Some(pack_srgb(r, g, b))
+    Linear(r, g, b) => pack_linear(r, g, b)
+    Perceptual(q) => {
+      // Inverse of the Oklab transform in oklab.pion.
+      let x = q.l + 0.3963377774 * q.a + 0.2158037573 * q.b
+      let y = q.l - 0.1055613458 * q.a - 0.0638541728 * q.b
+      let z = q.l - 0.0894841775 * q.a - 1.2914855480 * q.b
+      let l = x * x * x
+      let m = y * y * y
+      let s = z * z * z
+      pack_linear(
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+      )
+    }
+  }
+}
+
+/// Match three integer sRGB channels in [0, 255].
+pub fn from_rgb(r : Int, g : Int, b : Int) -> Option[Swatch] {
+  if r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 { return None }
+  nearest((r << 16) | (g << 8) | b)
+}
+
+fn hsv_source(h : Double, s : Double, v : Double) -> Option[Source] {
+  if !h.is_finite() || !unit(s) || !unit(v) { return None }
+  let amplitude = v * s * 0.5
+  Some(hue_source(h, amplitude, v - amplitude))
+}
+
+/// Hue in degrees, saturation and value in [0, 1].
+pub fn from_hsv(h : Double, s : Double, v : Double) -> Option[Swatch] {
+  let source = hsv_source(h, s, v)?
+  Some(source.swatch())
+}
+
+fn hwb_source(h : Double, w : Double, b : Double) -> Option[Source] {
+  if !h.is_finite() || !unit(w) || !unit(b) { return None }
+  if w + b >= 1.0 {
+    let gray = w / (w + b)
+    return Some(Srgb(gray, gray, gray))
+  }
+  let amplitude = (1.0 - w - b) * 0.5
+  Some(hue_source(h, amplitude, w + amplitude))
+}
+
+/// Hue in degrees, whiteness and blackness in [0, 1].
+pub fn from_hwb(h : Double, w : Double, b : Double) -> Option[Swatch] {
+  let source = hwb_source(h, w, b)?
+  Some(source.swatch())
+}
+
+fn oklab_source(l : Double, a : Double, b : Double) -> Option[Source] {
+  if !unit(l) || !a.is_finite() || !b.is_finite() { return None }
+  if l == 0.0 || l == 1.0 { return Some(Srgb(l, l, l)) }
+  Some(Perceptual(Oklab::{ l, a, b }))
+}
+
+/// Match Cartesian Oklab coordinates with lightness in [0, 1].
+pub fn from_oklab(l : Double, a : Double, b : Double) -> Option[Swatch] {
+  let source = oklab_source(l, a, b)?
+  Some(source.swatch())
+}
+
+fn lab_inverse(v : Double) -> Double {
+  if v > 6.0 / 29.0 { v * v * v }
+  else { (v - 4.0 / 29.0) * (108.0 / 841.0) }
+}
+
+fn lab_source(l : Double, a : Double, b : Double) -> Option[Source] {
+  if !l.is_finite() || l < 0.0 || l > 100.0 || !a.is_finite() || !b.is_finite() { return None }
+  if l == 0.0 || l == 100.0 {
+    let v = l / 100.0
+    return Some(Srgb(v, v, v))
+  }
+  let f = (l + 16.0) / 116.0
+  let x = lab_inverse(f + a / 500.0) * 0.9642956764295677
+  let y = lab_inverse(f)
+  let z = lab_inverse(f - b / 200.0) * 0.8251046025104602
+  // CSS Color 4 D50 XYZ to linear sRGB, with Bradford D50-to-D65 adaptation folded in.
+  let red = 3.134135852900117 * x - 1.617385998018043 * y - 0.490662217911097 * z
+  let green = -0.978795476555778 * x + 1.916254377395989 * y + 0.033442873390367 * z
+  let blue = 0.071955392557947 * x - 0.228976759815182 * y + 1.405386035113118 * z
+  if !red.is_finite() || !green.is_finite() || !blue.is_finite() { return None }
+  Some(Linear(red, green, blue))
+}
+
+/// Match CIE Lab (D50) coordinates with lightness in [0, 100].
+pub fn from_lab(l : Double, a : Double, b : Double) -> Option[Swatch] {
+  let source = lab_source(l, a, b)?
+  Some(source.swatch())
+}
+
+fn lch_source(l : Double, c : Double, h : Double) -> Option[Source] {
+  if !c.is_finite() || c < 0.0 || !h.is_finite() { return None }
+  let angle = degrees(h) * radians_per_degree
+  lab_source(l, c * angle.cos(), c * angle.sin())
+}
+
+/// Match CIE LCH (D50), with lightness in [0, 100] and hue in degrees.
+pub fn from_lch(l : Double, c : Double, h : Double) -> Option[Swatch] {
+  let source = lch_source(l, c, h)?
+  Some(source.swatch())
+}
+
+fn p3_source(r : Double, g : Double, b : Double) -> Option[Source] {
+  if !unit(r) || !unit(g) || !unit(b) { return None }
+  let x = linearize(r)
+  let y = linearize(g)
+  let z = linearize(b)
+  // Both spaces use D65. Negative linear sRGB channels preserve the wider P3 gamut.
+  Some(Linear(
+    1.224940176280560 * x - 0.224940176280560 * y,
+    -0.042056954709688 * x + 1.042056954709688 * y,
+    -0.019637554590334 * x - 0.078636045550632 * y + 1.098273600140966 * z,
+  ))
+}
+
+/// Match gamma-encoded Display P3 channels in [0, 1].
+pub fn from_display_p3(r : Double, g : Double, b : Double) -> Option[Swatch] {
+  let source = p3_source(r, g, b)?
+  Some(source.swatch())
+}

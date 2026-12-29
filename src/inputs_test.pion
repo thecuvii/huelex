@@ -1,0 +1,159 @@
+fn parsed(text : String) -> ParsedColor {
+  match parse(text) {
+    Some(result) => result
+    None => panic("Expected a color for " + text)
+  }
+}
+
+test "color inputs keep the selected RGB separate from its reference" {
+  for text in [
+    "#71AEC9", "71aec9", "rgb(113 174 201)", "RGB(113, 174, 201)", "rgba(113 174 201)",
+  ] {
+    let color = parsed(text)
+    assert(color.rgb == 0x71AEC9 && color.alpha == 1.0, text)
+    assert(color.swatch.rgb == 0x71AFC9 && color.swatch.zh_hans == "冰川蓝", text)
+    assert(require_color(from_css(text)).rgb == color.swatch.rgb, text)
+  }
+  for color in palette() {
+    assert(parsed(color.hex).rgb == color.rgb)
+    for name in [color.en, color.zh_hans, color.zh_hant] {
+      let result = parsed(name)
+      assert(result.rgb == color.rgb && result.swatch.rgb == color.rgb, name)
+    }
+    for alias in color.aliases {
+      assert(parsed(alias).rgb == color.rgb, alias)
+    }
+  }
+}
+
+test "color inputs preserve alpha without premultiplying or compositing" {
+  for text in ["#f008", "F008", "#FF000088", "ff000088"] {
+    let color = parsed(text)
+    assert(color.rgb == 0xFF0000 && color.swatch.rgb == 0xFF0000, text)
+    assert((color.alpha - 136.0 / 255.0).abs() < 1e-12)
+    assert(from_hex(text) is None && from_css(text) is None, text)
+  }
+  for text in [
+    "rgb(255 0 0/50%)", "rgba(255, 0, 0, .5)", "rgb(100%, 0%, 0%, 50%)",
+    "hsl(0 100% 50% / .5)", "hsla(0,100%,50%,0.5)", "hwb(0 0 0 / 50%)",
+    "hsv(0 100% 100% / .5)", "oklab(.627955 .224863 .125846 / 50%)",
+    "oklch(62.7955% .25768 29.23 / 50%)", "lab(54.29 80.805 69.891 / .5)",
+    "lch(54.29 106.837 40.858 / .5)", "color(display-p3 1 0 0 / .5)",
+  ] {
+    let color = parsed(text)
+    assert(color.rgb == 0xFF0000 && color.alpha == 0.5, text)
+    assert(from_css(text) is None, text)
+  }
+  let hidden = parsed("#71aec900")
+  assert(hidden.rgb == 0x71AEC9 && hidden.alpha == 0.0 && hidden.swatch.en == "Glacier Blue")
+  assert(parsed("transparent").alpha == 0.0)
+  assert(parsed("rgb(0 0 100% / none)").alpha == 0.0)
+  assert(parsed("rgb(50% 50% 50%)").rgb == 0x808080)
+}
+
+test "color inputs agree on independent sRGB to CSS reference coordinates" {
+  for text in [
+    "hsv(197.72727 43.78109% 78.82353%)", "HSV(197.72727, 43.78109%, 78.82353%)",
+    "hwb(197.72727 44.31373% 21.17647%)", "oklab(72.150064% -.05105787 -.05371945)",
+    "lab(67.981546% -15.576325 -19.930507)", "lch(67.981546 25.295197 231.991242)",
+    "color(display-p3 49.770581% .67993336 .77705957)",
+  ] {
+    let color = parsed(text)
+    assert(color.rgb == 0x71AFC9 && color.swatch.rgb == 0x71AFC9, text)
+  }
+  for result in [
+    from_rgb(113, 175, 201), from_hsv(-162.273, 0.43781, 0.78824),
+    from_hwb(557.727, 0.44314, 0.21176), from_oklab(0.7215, -0.05106, -0.05372),
+    from_lab(67.98155, -15.5763, -19.9305), from_lch(67.98155, 25.2952, 231.9912),
+    from_display_p3(0.497706, 0.679933, 0.777060),
+  ] {
+    assert(require_color(result).rgb == 0x71AFC9)
+  }
+  assert(parsed("oklab(50% 25% -25%)").rgb == parsed("oklab(.5 .1 -.1)").rgb)
+  assert(parsed("lab(50% 20% -20%)").rgb == parsed("lab(50 25 -25)").rgb)
+  assert(parsed("lch(50% 20% .5turn)").rgb == parsed("lch(50 30 180)").rgb)
+  assert(parsed("hwb(120 80% 80%)").rgb == 0x808080)
+  assert(parsed("hsv(180 0 50)").rgb == 0x808080)
+  assert(parsed("lab(0 100 100)").rgb == 0)
+  assert(parsed("oklab(1 0.1 0.1)").rgb == 0xFFFFFF)
+}
+
+test "color inputs match wide gamut before reducing to an sRGB preview" {
+  let p3 = parsed("color(display-p3 .1 .9 .5)")
+  assert(p3.rgb == 0x00EA73)
+  assert(p3.swatch.rgb == 0x00CF31)
+  assert(require_color(nearest(p3.rgb)).rgb == 0x00FF80)
+  let same = parsed("oklab(.796757235 -.236334703 .100703963)")
+  assert(same.swatch.rgb == p3.swatch.rgb && same.rgb == p3.rgb)
+}
+
+test "color inputs resolve variables and evaluate typed channel arithmetic" {
+  let vars : Map[String, String] = Map::new()
+  vars.set("--Brand", "var(--triplet)")
+  vars.set("--triplet", "113 174 201")
+  vars.set("--brand", "#fc4d14")
+  vars.set("--opacity", "25%")
+  vars.set("--h", "0.5turn")
+  let color = parse("RGB(var(--Brand)/calc(var(--opacity) * 2))", variables=vars)
+  match color {
+    Some(c) => assert(c.rgb == 0x71AEC9 && c.alpha == 0.5)
+    None => panic("Variable lookup failed")
+  }
+  match parse("var(--missing, VAR(--brand))", variables=vars) {
+    Some(c) => assert(c.rgb == 0xFC4D14)
+    None => panic("Case-sensitive fallback failed")
+  }
+  match parse("hsl(calc(var(--h) + 20grad) 45% 62%)", variables=vars) {
+    Some(c) => assert(c.swatch.zh_hant == "冰川藍")
+    None => panic("Angle calculation failed")
+  }
+  assert(parsed("var(--absent, rgb(113, 174, 201))").rgb == 0x71AEC9)
+  assert(parsed("rgb(calc((2 + 3) * 20 + 26 / 2) 174 201)").rgb == 0x71AEC9)
+  assert(parsed("hsl(calc(1turn - 180deg) calc(2 * 50%) 50%)").rgb == 0x00FFFF)
+  assert(parsed("rgb(calc(2.55e2) 0 0 / calc(calc(20% + 30%) / 2))").alpha == 0.25)
+  vars.set("--loop", "var(--other)")
+  vars.set("--other", "var(--loop)")
+  assert(parse("var(--loop)", variables=vars) is None)
+  assert(parse("rgb(var(--opacity)% 0 0)", variables=vars) is None)
+}
+
+test "color inputs reject invalid units ranges and syntax" {
+  for text in [
+    "", "🍊", "#abcdg", "#12345", "#fffffggg", "0xabcdef", "rgb(", "rgb()", "rgb(255 0)",
+    "rgb(0 0 0 1)", "rgb(256 0 0)", "rgb(-1 0 0)", "rgb(1,2,3 / 0.1)", "rgba(0,0,0,)",
+    "rgb(1,2%,3)", "rgb(none,0,0)", "rgb(0 0 1 / 1.1)", "rgb(1 2 3 / -1%)",
+    "rgb(1 2 3 / .4 / 1)", "rgb(1 2 3 /)", "rgba(1 2 3,0.4)", "rgb(3deg 0 0)",
+    "rgb(1. 0 0)", "rgb(inf 0 0)", "rgb(00.1.2 0 0)", "rgb(1e 2 3)", "rgb(1e999 2 3)",
+    "hsv(0 105% 90%)", "hwb(0,10%,0%)", "hsl(0 0 0, .4)", "hsl(0 0 0 / 1rad)",
+    "lab(101 0 0)", "lab(50 1e300 1e300)", "lch(50 -1 0)", "oklab(40 0 0)",
+    "oklab(.5 0 2turn)", "color(srgb .2 .3 .4)", "color(display-p3 .2 .3 .4 .5)",
+    "color(display-p3 2 0 0)", "var(brand, red)", "var(--undefined)", "var(--a, #fff",
+    "rgb(calc(20 + 2%) 0 0)", "rgb(calc(100% * 1%) 0 0)", "rgb(calc(10 / 0) 0 0)",
+    "rgb(calc(1+ 2) 0 0)", "rgb(calc(1 +2) 0 0)", "rgb(calc(1 +) 0 0)",
+    "rgb(calc(1e300 * 1e300) 0 0)", "rgb((1) 0 0)", "rgb(calc(1)0 0)", "hsl(0 50% 50%)x",
+  ] {
+    assert(parse(text) is None, text)
+  }
+  assert(from_rgb(256, 0, 0) is None && from_rgb(0, -1, 0) is None)
+  let nan = Double::from_bits(0x7FF8000000000000L)
+  assert(from_hsv(nan, 0.0, 0.0) is None && from_hwb(0.0, nan, 0.0) is None)
+  assert(from_display_p3(0.0, 0.0, nan) is None && from_oklab(0.0, nan, 0.0) is None)
+  assert(from_lab(nan, 1.0, 1.0) is None && from_lch(1.0, 0.1, nan) is None)
+}
+
+test "color inputs bound variable expansion and expression nesting" {
+  let vars : Map[String, String] = Map::new()
+  let mut nested = "1"
+  for _ in 0..<17 {
+    nested = "calc(" + nested + ")"
+  }
+  assert(parse("rgb(" + nested + " 0 0)") is None)
+  let mut long = " "
+  for _ in 0..<14 {
+    long = long + long
+  }
+  vars.set("--long", long)
+  assert(parse("var(--long)red", variables=vars) is None)
+  assert(parse(long + "red") is None)
+  assert(parsed("var(--absent, 冰川藍)").rgb == 0x71AFC9)
+}

@@ -10,11 +10,12 @@ pub struct Swatch {
 
 let csv : String = include_str("colors.csv")
 
-fn parse_hex(raw : String) -> Option[Int] {
+fn hex_channels(raw : String, allow_alpha : Bool) -> Option[(Int, Double)] {
   let s = raw.trim()
   let start = if s.starts_with("#") { 1 } else { 0 }
   let n = s.length() - start
-  if n != 3 && n != 6 { return None }
+  let alpha = n == 4 || n == 8
+  if n != 3 && n != 6 && !(allow_alpha && alpha) { return None }
   let mut rgb = 0
   for i in start..<s.length() {
     let c = s[i].to_int()
@@ -22,8 +23,14 @@ fn parse_hex(raw : String) -> Option[Int] {
     else if c >= 65 && c <= 70 { c - 55 }
     else if c >= 97 && c <= 102 { c - 87 }
     else { return None }
-    rgb = if n == 3 { (rgb << 8) | (17 * digit) } else { (rgb << 4) | digit }
+    rgb = if n <= 4 { (rgb << 8) | (17 * digit) } else { (rgb << 4) | digit }
   }
+  if alpha { return Some(((rgb >> 8) & 0xFFFFFF, (rgb & 255).to_double() / 255.0)) }
+  Some((rgb, 1.0))
+}
+
+fn parse_hex(raw : String) -> Option[Int] {
+  let (rgb, _) = hex_channels(raw, false)?
   Some(rgb)
 }
 

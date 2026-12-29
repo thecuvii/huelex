@@ -8,23 +8,23 @@ fn word(index : Int) -> Int {
   grid[2 * index].to_int() | (grid[2 * index + 1].to_int() << 8)
 }
 
-fn project() -> ImmArray[Lab] {
-  let points : Array[Lab] = []
+fn project() -> ImmArray[Oklab] {
+  let points : Array[Oklab] = []
   for color in swatches {
     points.push(oklab(color.rgb))
   }
   points.take_imm()
 }
 
-let points : ImmArray[Lab] = project()
+let points : ImmArray[Oklab] = project()
 
 // Dropping the common |q|² term avoids overflow and cancellation for very
 // large OKLCH chromas. All palette points are bounded by the sRGB gamut.
-fn relative_distance(q : Lab, p : Lab) -> Double {
+fn relative_distance(q : Oklab, p : Oklab) -> Double {
   0.5 * (p.l * p.l + p.a * p.a + p.b * p.b) - (q.l * p.l + q.a * p.a + q.b * p.b)
 }
 
-fn scan(q : Lab) -> Int {
+fn scan(q : Oklab) -> Int {
   let mut best = 0
   let mut min_d = relative_distance(q, points[0])
   for i in 1..<points.length() {
@@ -37,7 +37,7 @@ fn scan(q : Lab) -> Int {
   best
 }
 
-fn nearest_index(q : Lab) -> Int {
+fn nearest_index(q : Oklab) -> Int {
   let scale = steps.to_double()
   let l = (q.l * scale).floor().to_int()
   let center = (width / 2).to_double()

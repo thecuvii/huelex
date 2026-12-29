@@ -8,64 +8,110 @@ fn css_text(input : String) -> String {
     else if c == 9 || c == 10 || c == 12 || c == 13 { sb.write_byte(b' ') }
     else { sb.write_byte(c.to_byte()) }
   }
-  sb.to_string().trim()
+  sb.to_string()
 }
 
-fn css_number(token : String) -> Option[Double] {
-  if token.ends_with(".") || token.contains(".e") { return None }
-  let value = token.to_double()?
-  if value.is_finite() { Some(value) } else { None }
-}
-
-fn css_channel(token : String, reference : Double) -> Option[Double] {
-  if token == "none" { return Some(0.0) }
-  if token.ends_with("%") {
-    let percent = css_number(token.slice(0, token.length() - 1))?
-    return Some(percent / 100.0 * reference)
-  }
-  css_number(token)
-}
-
-fn css_angle(token : String) -> Option[Double] {
-  if token == "none" { return Some(0.0) }
-  let (suffix, turn) = if token.ends_with("deg") { (3, 360.0) }
-  else if token.ends_with("grad") { (4, 400.0) }
-  else if token.ends_with("rad") { (3, 360.0 * radians_per_degree) }
-  else if token.ends_with("turn") { (4, 1.0) }
-  else { return css_number(token) }
-  let value = css_number(token.slice(0, token.length() - suffix))?
-  Some((value % turn) / turn * 360.0)
-}
-
-/// Parse an opaque hex, hsl() or oklch() literal. Expressions and alpha are unsupported.
-pub fn from_css(input : String) -> Option[Swatch] {
-  let text = css_text(input)
-  if !text.contains("(") { return from_hex(text) }
-  let hsl = text.starts_with("hsl(")
-  if (!hsl && !text.starts_with("oklch(")) || !text.ends_with(")") { return None }
-  let body = text.slice(if hsl { 4 } else { 6 }, text.length() - 1)
-  let legacy = body.contains(",")
-  let parts : Array[String] = []
+fn function_source(kind : String, a : Measure, b : Measure, c : Measure, legacy : Bool) -> Option[Source] {
   if legacy {
-    if !hsl { return None }
-    for field in body.split(",") { parts.push(field.trim()) }
-  } else {
-    for field in body.split(" ") {
-      if field != "" { parts.push(field) }
+    if a.dim is Missing || b.dim is Missing || c.dim is Missing { return None }
+    if kind == "rgb" {
+      if a.dim != b.dim || b.dim != c.dim { return None }
+    } else if !(b.dim is Percent) || !(c.dim is Percent) { return None }
+  }
+  match kind {
+    "rgb" => {
+      let r = a.channel(255.0)? / 255.0
+      let g = b.channel(255.0)? / 255.0
+      let blue = c.channel(255.0)? / 255.0
+      if !unit(r) || !unit(g) || !unit(blue) { return None }
+      Some(Srgb(r, g, blue))
+    }
+    "hsl" => hsl_source(a.hue()?, b.channel(100.0)? / 100.0, c.channel(100.0)? / 100.0)
+    "hsv" => hsv_source(a.hue()?, b.channel(100.0)? / 100.0, c.channel(100.0)? / 100.0)
+    "hwb" => hwb_source(a.hue()?, b.channel(100.0)? / 100.0, c.channel(100.0)? / 100.0)
+    "lab" => lab_source(a.channel(100.0)?, b.channel(125.0)?, c.channel(125.0)?)
+    "lch" => lch_source(a.channel(100.0)?, b.channel(150.0)?, c.hue()?)
+    "oklab" => oklab_source(a.channel(1.0)?, b.channel(0.4)?, c.channel(0.4)?)
+    "oklch" => oklch_source(a.channel(1.0)?, b.channel(0.4)?, c.hue()?)
+    "color" => p3_source(a.channel(1.0)?, b.channel(1.0)?, c.channel(1.0)?)
+    _ => None
+  }
+}
+
+fn functional_color(text : String, extended : Bool) -> Option[(Source, Double)] {
+  let open = text.index_of("(")
+  if open <= 0 || !text.ends_with(")") { return None }
+  let name = text.slice(0, open)
+  let kind = match name {
+    "rgba" => "rgb"
+    "hsla" => "hsl"
+    _ => name
+  }
+  if !extended && (kind == "hsv" || text.contains("calc(")) { return None }
+  let p = Cursor::{ text, at: open + 1 }
+  p.spaces()
+  if kind == "color" && (!p.take("display-p3") || !p.spaces()) { return None }
+
+  let a = p.factor(0)?
+  let gap = p.spaces()
+  let legacy = p.take(",")
+  if legacy && kind != "rgb" && kind != "hsl" && kind != "hsv" { return None }
+  if !legacy && !gap { return None }
+  p.spaces()
+  let b = p.factor(0)?
+  let space = p.spaces()
+  if legacy {
+    if !p.take(",") { return None }
+    let _ = p.spaces()
+  } else if !space { return None }
+  let c = p.factor(0)?
+  p.spaces()
+  let mut alpha = 1.0
+  if extended && p.take(if legacy { "," } else { "/" }) {
+    p.spaces()
+    let opacity = p.factor(0)?
+    if legacy && opacity.dim is Missing { return None }
+    alpha = opacity.channel(1.0)?
+    if !unit(alpha) { return None }
+    let _ = p.spaces()
+  }
+  if !p.take(")") || p.at != text.length() { return None }
+  let source = function_source(kind, a, b, c, legacy)?
+  Some((source, alpha))
+}
+
+/// Match opaque CSS literals. Use parse() to retain explicit alpha or evaluate expressions.
+pub fn from_css(input : String) -> Option[Swatch] {
+  let text = css_text(input).trim()
+  if !text.contains("(") { return from_hex(text) }
+  let (source, _) = functional_color(text, false)?
+  Some(source.swatch())
+}
+
+/// Resolve a name, hex value, CSS color or HSV literal. Variables use case-sensitive keys.
+pub fn parse(input : String, variables? : Map[String, String]) -> Option[ParsedColor] {
+  if input.length() > 16384 { return None }
+  let mut raw = input.trim()
+  if raw.contains("(") {
+    let mut text = css_text(raw).trim()
+    if text.contains("var(") {
+      let vars = Variables::{ values: variables, remaining: 16384 }
+      raw = vars.expand(raw, 0)?.trim()
+      text = css_text(raw).trim()
+    }
+    if text.contains("(") {
+      let (source, alpha) = functional_color(text, true)?
+      let rgb = source.preview()?
+      return Some(ParsedColor::{ rgb, alpha, swatch: source.swatch() })
     }
   }
-  if parts.length() != 3 { return None }
-  if hsl {
-    if legacy {
-      if parts[0] == "none" || !parts[1].ends_with("%") || !parts[2].ends_with("%") { return None }
-    }
-    let h = css_angle(parts[0])?
-    let s = css_channel(parts[1], 100.0)?
-    let l = css_channel(parts[2], 100.0)?
-    return from_hsl(h, s / 100.0, l / 100.0)
+  if hex_channels(raw, true) is Some(channels) {
+    let (rgb, alpha) = channels
+    return Some(ParsedColor::{ rgb, alpha, swatch: nearest(rgb)? })
   }
-  let l = css_channel(parts[0], 1.0)?
-  let c = css_channel(parts[1], 0.4)?
-  let h = css_angle(parts[2])?
-  from_oklch(l, c, h)
+  if css_text(raw) == "transparent" {
+    return Some(ParsedColor::{ rgb: 0, alpha: 0.0, swatch: nearest(0)? })
+  }
+  let swatch = lookup(raw)?
+  Some(ParsedColor::{ rgb: swatch.rgb, alpha: 1.0, swatch })
 }
