@@ -49,4 +49,4 @@ pionc bench --release --offline --filter 'match ' --filter 'public nearest' --sa
 
 The two matching benchmarks include conversion and return the winning index. The public benchmark reads the returned swatch's RGB value. They use the same deterministic 24-bit input sequence. Times exclude process startup, palette initialization, hex parsing and UI work.
 
-On an Apple M1 Max with Pion 0.3.1 and the 331-color palette, median times for one run of this command were 63.3 ns for indexed matching, 446.8 ns for linear matching and 63.5 ns for the public `nearest` call. Use the command above to measure your target machine.
+See the [README benchmark](README.md#benchmark) for results and the hardware and compiler used. To compare a change, run the same command five times on each revision and compare the medians on the same machine.

@@ -82,7 +82,25 @@ let css = huelex::from_css("hsl(198deg 45% 62%)")
 
 [词库](src/colors.csv) 收录了 331 个代表色。中英文分别选词，常见的其他说法收入别名。月白、丹橘等名称在这里采用色辞选定的参考值。不同年代的传统色谱和 CSS 关键字可能采用其他色值。其他语言的项目也可以单独使用 CSV。
 
-每次取色时，色辞先把 sRGB 转为 [Oklab](https://bottosson.github.io/posts/oklab/)，用预先生成的网格排除不可能胜出的颜色，再用原始坐标计算到候选色的距离。距离相同时，取 CSV 中排在前面的颜色。索引原理、全色域验证和性能测试命令见[贡献指南](CONTRIBUTING.md#verification)。
+每次取色时，色辞先把 sRGB 转为 [Oklab](https://bottosson.github.io/posts/oklab/)，用预先生成的网格排除不可能胜出的颜色，再用原始坐标计算到候选色的距离。距离相同时，取 CSV 中排在前面的颜色。索引原理和全色域验证见[贡献指南](CONTRIBUTING.md#verification)。
+
+## 性能基准
+
+在 Apple M1 Max 上，调用一次 `nearest(rgb)` 的中位耗时为 **64.9 ns**。查询同一份 331 色词库时，网格索引的速度约为逐色扫描的 **6.7 倍**。
+
+| 操作 | 单次查询耗时中位数 | 各轮中位数范围 |
+| --- | ---: | ---: |
+| 公开接口 `nearest(rgb)` | 64.9 ns | 64.9–65.1 ns |
+| 网格索引 | 65.6 ns | 63.1–67.7 ns |
+| 逐色扫描 | 442.3 ns | 439.3–447.3 ns |
+
+三项[基准测试](src/nearest_bench.pion)使用相同的 24 位 sRGB 色值序列，都计入了转换为 Oklab 的时间。两种搜索算法都返回最接近的代表色在词库中的下标，公开接口测试会读取代表色的 RGB 值。计时不含进程启动、词库初始化、文本解析和界面渲染。
+
+测试环境为 Huelex v0.2.0、macOS 27.4 和 Pion 0.3.1。在仓库根目录运行以下命令 5 轮即可复测。每轮采样 7 次，每次查询 262,144 个色值，取该轮的中位数。表中汇总了这 5 个结果的中位数和范围。
+
+```sh
+pionc bench --release --offline --filter 'match ' --filter 'public nearest' --samples 7 --iters 262144 .
+```
 
 ## 许可
 

@@ -84,7 +84,25 @@ Huelex converts sRGB to [Oklab](https://bottosson.github.io/posts/oklab/) and co
 
 The [palette](src/colors.csv) contains 331 editorial references. Colors such as 月白 and 丹橘 are choices for this palette. Historical color names and CSS keywords may have different values elsewhere. The CSV can also be used independently of Pion.
 
-See the [verification notes](CONTRIBUTING.md#verification) for the grid proof, exhaustive comparison and benchmark commands.
+See the [verification notes](CONTRIBUTING.md#verification) for the grid proof and the exhaustive comparison against a linear scan.
+
+## Benchmark
+
+On an Apple M1 Max, `nearest(rgb)` took **64.9 ns per call**. For the same 331-color palette, the grid search was **6.7× as fast** as a linear scan.
+
+| Operation | Median per query | Range of run medians |
+| --- | ---: | ---: |
+| Public `nearest(rgb)` | 64.9 ns | 64.9–65.1 ns |
+| Grid search | 65.6 ns | 63.1–67.7 ns |
+| Linear scan | 442.3 ns | 439.3–447.3 ns |
+
+All three [benchmarks](src/nearest_bench.pion) convert the same sequence of 24-bit sRGB colors to Oklab. The two search benchmarks return the index of the closest match. The public API benchmark reads the matched swatch’s RGB value. Timings exclude startup, palette initialization, text parsing and UI rendering.
+
+We ran Huelex v0.2.0 on macOS 27.4 with Pion 0.3.1. To reproduce, run this command five times from the repository root. Each run reports the median of seven samples of 262,144 queries each. The table summarizes those five medians.
+
+```sh
+pionc bench --release --offline --filter 'match ' --filter 'public nearest' --samples 7 --iters 262144 .
+```
 
 ## License
 
