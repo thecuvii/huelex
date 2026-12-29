@@ -1,0 +1,40 @@
+fn sample_rgb(i : Int) -> Int {
+  ((i.to_int64() * 0x9E3779L) & 0xFFFFFFL).to_int()
+}
+
+bench "match indexed" {
+  let mut i = 0
+  let mut total = 0L
+  bench_loop {
+    let rgb = sample_rgb(i)
+    let id = nearest_index(oklab(rgb))
+    total += id.to_int64()
+    i = (i + 1) & 0xFFFFFF
+  }
+  assert(total >= 0L)
+}
+
+bench "match linear" {
+  let mut i = 0
+  let mut total = 0L
+  bench_loop {
+    let rgb = sample_rgb(i)
+    let id = scan(oklab(rgb))
+    total += id.to_int64()
+    i = (i + 1) & 0xFFFFFF
+  }
+  assert(total >= 0L)
+}
+
+bench "public nearest" {
+  let mut i = 0
+  let mut total = 0L
+  bench_loop {
+    match nearest(sample_rgb(i)) {
+      Some(color) => total += color.rgb.to_int64()
+      None => panic("Invalid sample")
+    }
+    i = (i + 1) & 0xFFFFFF
+  }
+  assert(total >= 0L)
+}

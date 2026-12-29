@@ -1,0 +1,110 @@
+/// A named reference color with its own hex and packed 24-bit sRGB value.
+pub struct Swatch {
+  pub rgb : Int
+  pub hex : String
+  pub en : String
+  pub zh_hans : String
+  pub zh_hant : String
+  pub aliases : ImmArray[String]
+}
+
+let csv : String = include_str("colors.csv")
+
+fn parse_hex(raw : String) -> Option[Int] {
+  let s = raw.trim()
+  let start = if s.starts_with("#") { 1 } else { 0 }
+  let n = s.length() - start
+  if n != 3 && n != 6 { return None }
+  let mut rgb = 0
+  for i in start..<s.length() {
+    let c = s[i].to_int()
+    let digit = if c >= 48 && c <= 57 { c - 48 }
+    else if c >= 65 && c <= 70 { c - 55 }
+    else if c >= 97 && c <= 102 { c - 87 }
+    else { return None }
+    rgb = if n == 3 { (rgb << 8) | (17 * digit) } else { (rgb << 4) | digit }
+  }
+  Some(rgb)
+}
+
+fn read_swatches() -> ImmArray[Swatch] {
+  let rows = csv.trim().split("\n")
+  let colors : Array[Swatch] = []
+  for i in 1..<rows.length() {
+    let cells = rows[i].trim().split(",")
+    let rgb = match parse_hex(cells[0]) {
+      Some(value) => value
+      None => panic("Invalid swatch " + cells[0])
+    }
+    let aliases : Array[String] = if cells.length() < 5 || cells[4] == "" { [] } else { cells[4].split("|") }
+    colors.push(Swatch::{
+      rgb, hex: "#" + cells[0], en: cells[1], zh_hans: cells[2],
+      zh_hant: cells[3], aliases: aliases.take_imm(),
+    })
+  }
+  colors.take_imm()
+}
+
+let swatches : ImmArray[Swatch] = read_swatches()
+
+/// The embedded palette in tie-breaking order.
+pub fn palette() -> ImmArray[Swatch] {
+  swatches
+}
+
+fn name_key(input : String) -> String {
+  let sb = StringBuilder::with_capacity(input.length())
+  for i in 0..<input.length() {
+    let c = input[i].to_int()
+    if c == 32 || c == 9 || c == 10 || c == 13 || c == 45 || c == 95 { continue }
+    if c >= 65 && c <= 90 { sb.write_byte((c + 32).to_byte()) }
+    else { sb.write_byte(c.to_byte()) }
+  }
+  let key = sb.to_string().replace("grey", "gray")
+  if key.ends_with("色") && key.length() > "色".length() {
+    key.slice(0, key.length() - "色".length())
+  } else { key }
+}
+
+val struct Term {
+  key : String
+  color : Swatch
+}
+
+fn index_names() -> ImmArray[Term] {
+  let index : Map[String, Swatch] = Map::new()
+  for color in swatches {
+    index.set(name_key(color.en), color)
+    index.set(name_key(color.zh_hans), color)
+    index.set(name_key(color.zh_hant), color)
+    for alias in color.aliases {
+      index.set(name_key(alias), color)
+    }
+  }
+  // Freeze the name index so workers can share it without a lock.
+  let keys = index.keys()
+  keys.sort()
+  let terms : Array[Term] = []
+  for key in keys {
+    if index.get(key) is Some(color) {
+      terms.push(Term::{ key, color })
+    }
+  }
+  terms.take_imm()
+}
+
+let by_name : ImmArray[Term] = index_names()
+
+/// Resolve a complete English, Simplified Chinese or Traditional Chinese name or alias.
+pub fn lookup(name : String) -> Option[Swatch] {
+  let key = name_key(name)
+  let mut lo = 0
+  let mut hi = by_name.length()
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    let term = by_name[mid]
+    if term.key == key { return Some(term.color) }
+    if term.key < key { lo = mid + 1 } else { hi = mid }
+  }
+  None
+}

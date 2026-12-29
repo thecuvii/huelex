@@ -1,0 +1,67 @@
+fn require_color(result : Option[Swatch]) -> Swatch {
+  match result {
+    Some(color) => color
+    None => panic("Expected a color")
+  }
+}
+
+test "palette round trips for every spelling and representative" {
+  for color in palette() {
+    let exact = require_color(nearest(color.rgb))
+    assert(exact.hex == color.hex, color.en)
+    assert(require_color(from_hex(color.hex)).rgb == color.rgb, color.hex)
+    for spelling in [color.en, color.zh_hans, color.zh_hant] {
+      assert(require_color(lookup(spelling)).rgb == color.rgb, spelling)
+    }
+    for alias in color.aliases {
+      assert(require_color(lookup(alias)).rgb == color.rgb, alias)
+    }
+  }
+}
+
+test "palette names accept mixed case and normalized separators" {
+  for s in ["Glacier Blue", " glacier-BLUE ", "Glacier_Blue", "冰川蓝", "冰川藍色"] {
+    assert(require_color(lookup(s)).rgb == 0x71AFC9, s)
+  }
+  for s in ["橘红", "橙紅色", "丹橘", "flame orange"] {
+    assert(require_color(lookup(s)).rgb == 0xFC4D14, s)
+  }
+  assert(require_color(lookup("Charcoal Grey")).zh_hans == "炭灰")
+  assert(require_color(lookup("灰綠")).en == "Sage Green")
+  for s in ["", "  ", "unknown", "Blue sky poster", "色", "#fff", "🔥"] {
+    assert(lookup(s) is None, s)
+  }
+}
+
+test "hex input is strict and keeps leading zeroes" {
+  assert(require_color(from_hex(" #0fA ")).rgb == require_color(nearest(0x00FFAA)).rgb)
+  assert(require_color(from_hex("000")).hex == "#000000")
+  assert(require_color(from_hex("ffffff")).hex == "#FFFFFF")
+  assert(require_color(from_hex("00F")).zh_hant == "藍色")
+  for s in ["", "#", "##fff", "#AB", "0xFF00FF", "ffff", "#11223344", "#GGG", "红", "123 45"] {
+    assert(from_hex(s) is None, s)
+  }
+  assert(nearest(-1) is None)
+  assert(nearest(0x1000000) is None)
+}
+
+test "neighboring colors keep their names across small channel changes" {
+  for rgb in [0xFC4A14, 0xFC4D14, 0xFC5014] {
+    assert(require_color(nearest(rgb)).en == "Flame Orange")
+  }
+  for rgb in [0x71AEC9, 0x71AFC9, 0x71AFCC] {
+    assert(require_color(nearest(rgb)).zh_hans == "冰川蓝")
+  }
+  for rgb in [0x808080, 0x808180, 0x808380] {
+    assert(require_color(nearest(rgb)).en == "Gray")
+  }
+}
+
+test "worker lookups can share both indexes" (world : World) {
+  scope(world, fn(s : Scope) -> Unit {
+    spawn(s, fn() -> Unit {
+      let color = require_color(lookup("灰綠"))
+      assert(require_color(nearest(color.rgb)).en == "Sage Green")
+    })
+  })
+}

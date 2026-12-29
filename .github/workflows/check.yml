@@ -1,0 +1,40 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  huelex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Pion 0.3.1
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=pion-0.3.1-linux-x86_64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 "https://github.com/AFK-surf/pion/releases/download/v0.3.1/$archive" -o "$archive"
+          echo "4f86a68286ab40bfc6efc20b795ef1067f084ce6c989f14f553008645b14ce03  $archive" | sha256sum --check
+          tar -xzf "$archive"
+          echo "$PWD/pion-0.3.1-linux-x86_64/bin" >> "$GITHUB_PATH"
+      - name: Check data, library and example
+        run: |
+          python3 tools/index.py --check
+          pionc fmt --check .
+          pionc fmt --check examples/lookup
+          pionc check --offline --include-tests .
+          pionc check --offline examples/lookup
+          pionc lint --offline .
+          pionc lint --offline examples/lookup
+      - name: Verify names, worker access and every 24-bit sRGB match
+        env:
+          HUELEX_EXHAUSTIVE: "1"
+        run: |
+          pionc test --offline --release --filter "palette" --filter "worker" --filter "grid" --filter "neighboring" .
+          pionc run --offline examples/lookup -- "冰川藍"

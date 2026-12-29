@@ -1,0 +1,40 @@
+test "Oklab reference points" {
+  let r = oklab(0xFF0000)
+  assert((r.l - 0.62795536).abs() < 1e-7)
+  assert((r.a - 0.22486306).abs() < 1e-7)
+  assert((r.b - 0.12584630).abs() < 1e-7)
+  let white = oklab(0xFFFFFF)
+  assert((white.l - 1.0).abs() < 1e-7)
+  assert(white.a.abs() < 1e-7 && white.b.abs() < 1e-7)
+}
+
+test "grid layout is bounded and each list follows palette order" {
+  assert(word(0) == 0)
+  assert(2 * (cell_count + 1 + word(cell_count)) == grid.length())
+  for cell in 0..<cell_count {
+    let lo = word(cell)
+    let hi = word(cell + 1)
+    assert(lo < hi)
+    let mut last = -1
+    for pos in lo..<hi {
+      let id = word(cell_count + 1 + pos)
+      assert(last < id && id < palette().length())
+      last = id
+    }
+  }
+}
+
+test "grid agrees with a full scan across the sRGB cube" (world : World) {
+  let exhaustive = env_get(world, "HUELEX_EXHAUSTIVE").unwrap_or("") == "1"
+  let n = if exhaustive { 16777216 } else { 65536 }
+  // Multiplication by an odd integer permutes all 24-bit values.
+  for i in 0..<n {
+    let rgb = ((i.to_int64() * 0x9E3779L) & 0xFFFFFFL).to_int()
+    let q = oklab(rgb)
+    assert(nearest_index(q) == scan(q), "Mismatch at \{rgb}")
+  }
+  for i in 0..<256 {
+    let q = oklab(i * 0x010101)
+    assert(nearest_index(q) == scan(q))
+  }
+}

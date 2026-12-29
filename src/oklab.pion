@@ -1,0 +1,38 @@
+val struct Lab {
+  l : Double
+  a : Double
+  b : Double
+}
+
+fn linear_channels() -> ImmArray[Double] {
+  let values : Array[Double] = []
+  for i in 0..<256 {
+    let v = i.to_double() / 255.0
+    values.push(if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) })
+  }
+  values.take_imm()
+}
+
+let linear : ImmArray[Double] = linear_channels()
+
+// Björn Ottosson's Oklab matrices, with D65 sRGB input.
+fn oklab(rgb : Int) -> Lab {
+  let r = linear[rgb >> 16]
+  let g = linear[(rgb >> 8) & 255]
+  let b = linear[rgb & 255]
+  let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt()
+  let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt()
+  let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt()
+  Lab::{
+    l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  }
+}
+
+fn distance_squared(p : Lab, q : Lab) -> Double {
+  let l = p.l - q.l
+  let a = p.a - q.a
+  let b = p.b - q.b
+  l * l + a * a + b * b
+}

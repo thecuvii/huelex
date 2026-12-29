@@ -1,0 +1,67 @@
+// Little-endian u16 offsets followed by u16 swatch indices in palette order.
+let grid : ImmBytes = include_bytes("grid.bin")
+let steps : Int = 24
+let width : Int = 16
+let cell_count : Int = steps * width * width
+
+fn word(index : Int) -> Int {
+  grid[2 * index].to_int() | (grid[2 * index + 1].to_int() << 8)
+}
+
+fn project() -> ImmArray[Lab] {
+  let points : Array[Lab] = []
+  for color in swatches {
+    points.push(oklab(color.rgb))
+  }
+  points.take_imm()
+}
+
+let points : ImmArray[Lab] = project()
+
+fn scan(q : Lab) -> Int {
+  let mut best = 0
+  let mut min_d = distance_squared(q, points[0])
+  for i in 1..<points.length() {
+    let d = distance_squared(q, points[i])
+    if d < min_d {
+      best = i
+      min_d = d
+    }
+  }
+  best
+}
+
+fn nearest_index(q : Lab) -> Int {
+  let scale = steps.to_double()
+  let l = (q.l * scale).floor().to_int()
+  let a = (q.a * scale).floor().to_int() + width / 2
+  let b = (q.b * scale).floor().to_int() + width / 2
+  if l < 0 || l >= steps || a < 0 || a >= width || b < 0 || b >= width {
+    return scan(q)
+  }
+  let cell = (l * width + a) * width + b
+  let start = cell_count + 1 + word(cell)
+  let end = cell_count + 1 + word(cell + 1)
+  let mut best = word(start)
+  let mut min_d = distance_squared(q, points[best])
+  for pos in (start + 1)..<end {
+    let i = word(pos)
+    let d = distance_squared(q, points[i])
+    if d < min_d {
+      best = i
+      min_d = d
+    }
+  }
+  best
+}
+
+/// Match a packed 24-bit sRGB value (0xRRGGBB). Invalid inputs return None.
+pub fn nearest(rgb : Int) -> Option[Swatch] {
+  if rgb < 0 || rgb > 0xFFFFFF { return None }
+  Some(swatches[nearest_index(oklab(rgb))])
+}
+
+/// Accept three or six hex digits, optionally preceded by a single #.
+pub fn from_hex(hex : String) -> Option[Swatch] {
+  nearest(parse_hex(hex)?)
+}
