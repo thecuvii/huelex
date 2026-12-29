@@ -2,7 +2,7 @@
 
 [English](README.md) · [完整词库](src/colors.csv) · [参与贡献](CONTRIBUTING.md)
 
-输入 RGB、HEX、OKLCH 或 HSL 色值，色辞会找出最接近的代表色，给出英文、简体中文和繁体中文名称。也可以输入名字，查回它对应的代表色。色辞用纯 [Pion](https://github.com/AFK-surf/pion) 编写，词库和索引随程序编译，可离线使用，无运行时依赖。
+输入色值或颜色表达式，色辞会找出最接近的代表色，给出英文、简体中文和繁体中文名称。也可以输入名字，查回它对应的代表色。色辞用纯 [Pion](https://github.com/AFK-surf/pion) 编写，词库和索引随程序编译，可离线使用，无运行时依赖。
 
 | 输入 | 简体 | 繁體 | English | 代表色 |
 | --- | --- | --- | --- | --- |
@@ -16,7 +16,8 @@
 安装 [Pion 0.3.1](https://github.com/AFK-surf/pion/releases/tag/v0.3.1) 后，在仓库根目录运行示例。
 
 ```sh
-pionc run --offline examples/lookup -- '#71AEC9'
+pionc run --offline examples/lookup -- '#71AEC980'
+pionc run --offline examples/lookup -- 'rgb(113 174 201 / 50%)'
 pionc run --offline examples/lookup -- 'oklch(72.15% 0.074 226.46)'
 pionc run --offline examples/lookup -- 'hsl(198 45% 62%)'
 pionc run --offline examples/lookup -- '冰川藍'
@@ -26,15 +27,18 @@ pionc run --offline examples/lookup -- 'Sage Green'
 ## 在项目中使用
 
 ```sh
-pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.2.0
+pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.3.0
 ```
 
 ```pion
 import "huelex"
 
 pub fn main(world : World) -> Int {
-  if huelex::from_css("oklch(72.15% 0.074 226.46)") is Some(c) {
+  if huelex::parse("rgb(113 174 201 / 50%)") is Some(color) {
+    let c = color.swatch
     io_println(world, c.en + " · " + c.zh_hans + " · " + c.zh_hant)
+    assert(color.rgb == 0x71AEC9 && color.alpha == 0.5)
+    assert(c.hex == "#71AFC9")
   }
   if huelex::lookup("橘紅色") is Some(c) {
     io_println(world, c.hex)
@@ -48,31 +52,55 @@ Glacier Blue · 冰川蓝 · 冰川藍
 #FC4D14
 ```
 
-| 函数 | 用途 |
+### 解析颜色
+
+`parse(text)` 返回 `Option[ParsedColor]`。上例输入的颜色是 `#71AEC9`，不透明度为 50%，最接近的代表色是冰川蓝 `#71AFC9`。用 `color.rgb` 取输入色的 24 位 sRGB 预览值，`color.alpha` 取 0 到 1 的不透明度，`color.swatch` 取匹配到的代表色和名称。
+
+| 格式 | 示例 |
 | --- | --- |
-| `nearest(rgb : Int)` | 匹配 `0x000000` 至 `0xFFFFFF` 之间的整数色值 |
-| `from_hex(hex : String)` | 匹配三位或六位十六进制色值，开头的 `#` 可省略 |
-| `from_oklch(l, c, h)` | 按 OKLCH 查找，亮度取 0 至 1，色度为非负数，色相用度数 |
-| `from_hsl(h, s, l)` | 按 HSL 查找，色相用度数，饱和度和亮度取 0 至 1 |
-| `from_css(text)` | 解析 HEX、`oklch()` 或 `hsl()` 字面量 |
-| `lookup(name : String)` | 按完整色名或别名查代表色 |
-| `palette()` | 取得只读的完整词库 `ImmArray[Swatch]` |
+| HEX | `#abc`、`#abcd`、`#71AEC9`、`#71AEC980` |
+| RGB | `rgb(113 174 201 / 50%)`、`rgba(113, 174, 201, .5)` |
+| HSL、HSV、HWB | `hsl(198 45% 62%)`、`hsv(198 44% 79%)`、`hwb(198 44% 21%)` |
+| Oklab、OKLCH | `oklab(.72 -.05 -.05)`、`oklch(72.15% .074 226.46)` |
+| CIE Lab、LCH | `lab(68 -16 -20)`、`lch(68 25 232)` |
+| Display P3 | `color(display-p3 .1 .9 .5)` |
+| 色名或别名 | `Glacier Blue`、`冰川蓝`、`冰川藍`、`灰綠` |
 
-所有匹配函数均返回 `Option[Swatch]`。输入无效或查不到名称时返回 `None`。传入整数前请先去掉透明度通道，带透明度的 HEX 字符串会被拒绝。
+HEX 开头的 `#` 可以省略。四位和八位 HEX 把透明度写在最后，函数写法用 `/ alpha`，传统 RGB 和 HSL 写法也可以用逗号分隔的第四个值。色辞按叠加到背景前的颜色命名，即使不透明度为零也保留颜色。`transparent` 表示全透明的黑色。
 
-每个 `Swatch` 都有 `rgb`、`hex`、`en`、`zh_hans`、`zh_hant`、`aliases` 六个字段。**绘制、复制和导出时请保留输入色值。** 例如 `#71AEC9` 和 `#71AFC9` 都叫冰川蓝，查到的 `hex` 都是代表色 `#71AFC9`。
+色辞用原始坐标匹配色名，仅在生成 24 位 sRGB 预览时裁剪和取整。**导出广色域或高精度颜色时，请保留原始输入。** 输入色名或别名时，返回完全不透明的代表色。
 
-### OKLCH 与 HSL
+### 变量与计算
 
 ```pion
-let blue = huelex::from_oklch(0.7215, 0.074, 226.46)
-let same = huelex::from_hsl(198.0, 0.45, 0.62)
-let css = huelex::from_css("hsl(198deg 45% 62%)")
+let vars : Map[String, String] = Map::new()
+vars.set("--sky", "113 174 201")
+let color = huelex::parse("rgb(var(--sky) / calc(25% * 2))", variables=vars)
 ```
 
-三种写法都匹配冰川蓝。用 `c.oklch()` 或 `c.hsl()` 读取代表色的坐标，分别返回 `{ l, c, h }` 和 `{ h, s, l }`。数值接口使用 `Double`，色相按 360° 循环，灰阶返回 0°。OKLCH 直接在 Oklab 中匹配，保留超出 sRGB 色域的色度。亮度为 0 或 1 时分别匹配黑色和白色。
+用区分大小写的映射表提供变量。`var(--name, 备用值)` 支持嵌套，缺少变量时使用备用值。通道内的 `calc()` 支持括号、同类单位加减、乘以数字和除以非零数字。`+` 和 `-` 两边要留空格。变量和算式各允许嵌套 16 层，输入与变量展开共用 16 KiB 的长度预算。无效值、循环引用和缺少备用值的未定义变量都会返回 `None`。
 
-`from_css` 支持空格分隔的三通道写法和传统的 `hsl(198, 45%, 62%)`。按 [CSS Color 4](https://www.w3.org/TR/css-color-4/) 的比例，HSL 中的 `45` 和 `45%` 均对应数值接口的 `0.45`，OKLCH 的色度 `100%` 对应 `0.4`。角度可省略单位或使用 `deg`、`grad`、`rad`、`turn`。现代写法中的 `none` 按 0 处理。超出接口范围的值、透明度、变量和表达式返回 `None`。
+### 直接查询
+
+已有数值时可以直接调用以下接口，返回值为 `Option[Swatch]`。每个 `Swatch` 都有 `rgb`、`hex`、`en`、`zh_hans`、`zh_hant`、`aliases` 六个字段。
+
+| 函数 | 输入 |
+| --- | --- |
+| `nearest(rgb)` | 24 位 sRGB 整数 |
+| `from_rgb(r, g, b)` | 三个 0 到 255 的整数 |
+| `from_hex(text)` | 三位或六位 HEX，开头的 `#` 可省略 |
+| `from_css(text)` | 上表中的不透明 CSS 字面量，不接受色名、HSV、表达式或显式透明度 |
+| `from_hsl(h, s, l)`、`from_hsv(h, s, v)`、`from_hwb(h, w, b)` | 色相用度数，其他通道取 0 到 1 |
+| `from_oklab(l, a, b)`、`from_oklch(l, c, h)` | 亮度取 0 到 1，色度非负，色相用度数 |
+| `from_lab(l, a, b)`、`from_lch(l, c, h)` | CIE D50，亮度取 0 到 100，色度非负，色相用度数 |
+| `from_display_p3(r, g, b)` | Display P3 编码后的通道值，各取 0 到 1 |
+| `lookup(name)` | 完整色名或别名 |
+
+`palette()` 返回只读的完整词库 `ImmArray[Swatch]`。用 `c.oklch()` 或 `c.hsl()` 读取代表色的坐标。色相用度数表示，灰阶返回 0°。
+
+### 单位
+
+百分比按照 [CSS Color 4](https://www.w3.org/TR/css-color-4/) 换算。在 HSL 和 HWB 字符串里，`45` 和 `45%` 都对应数值接口的 `0.45`。色辞扩展的 `hsv()` 也沿用这一写法。Oklab 的 a、b 轴和 OKLCH 色度的 100% 对应 0.4，CIE Lab 的 a、b 轴对应 125，LCH 色度对应 150。角度可省略单位或使用 `deg`、`grad`、`rad`、`turn`。现代写法中的 `none` 按 0 处理。色相按 360° 循环，其余有界通道越界时返回 `None`。
 
 ### 名称查询
 
@@ -86,20 +114,22 @@ let css = huelex::from_css("hsl(198deg 45% 62%)")
 
 ## 性能基准
 
-在 Apple M1 Max 上，调用一次 `nearest(rgb)` 的中位耗时为 **64.9 ns**。查询同一份 331 色词库时，网格索引的速度约为逐色扫描的 **6.7 倍**。
+在 Apple M1 Max 上，`nearest(rgb)` 的单次查询耗时中位数为 **65.5 ns**。查询同一份 331 色词库时，网格索引的速度约为逐色扫描的 **6.7 倍**。
 
 | 操作 | 单次查询耗时中位数 | 各轮中位数范围 |
 | --- | ---: | ---: |
-| 公开接口 `nearest(rgb)` | 64.9 ns | 64.9–65.1 ns |
-| 网格索引 | 65.6 ns | 63.1–67.7 ns |
-| 逐色扫描 | 442.3 ns | 439.3–447.3 ns |
+| `nearest(rgb)` | 65.5 ns | 65.4–67.4 ns |
+| `lookup(name)` | 113.8 ns | 113.6–116.7 ns |
+| `parse(text)` | 384.1 ns | 383.3–392.0 ns |
+| 网格索引 | 66.2 ns | 64.3–67.5 ns |
+| 逐色扫描 | 445.2 ns | 439.9–457.1 ns |
 
-三项[基准测试](src/nearest_bench.pion)使用相同的 24 位 sRGB 色值序列，都计入了转换为 Oklab 的时间。两种搜索算法都返回最接近的代表色在词库中的下标，公开接口测试会读取代表色的 RGB 值。计时不含进程启动、词库初始化、文本解析和界面渲染。
+`nearest` 和两种搜索算法使用相同的 24 位 sRGB 色值序列，都计入了转换为 Oklab 的时间。两种算法返回命中项的下标，`nearest` 测试会读取代表色的 RGB 值。`lookup` 轮流查询 8 个中英文色名和别名，`parse` 轮流解析 8 个从 HEX 到 Display P3 的色值。具体输入见[基准代码](src/nearest_bench.pion)。计时不含进程启动、词库初始化和界面渲染。
 
-测试环境为 Huelex v0.2.0、macOS 27.4 和 Pion 0.3.1。在仓库根目录运行以下命令 5 轮即可复测。每轮采样 7 次，每次查询 262,144 个色值，取该轮的中位数。表中汇总了这 5 个结果的中位数和范围。
+测试环境为 Huelex v0.3.0、macOS 27.4 和 Pion 0.3.1。在仓库根目录运行以下命令 5 轮即可复测。每轮采样 7 次，每次查询 262,144 个色值，取该轮的中位数。表中汇总了这 5 个结果的中位数和范围。
 
 ```sh
-pionc bench --release --offline --filter 'match ' --filter 'public nearest' --samples 7 --iters 262144 .
+pionc bench --release --offline --filter 'match ' --filter 'public ' --samples 7 --iters 262144 .
 ```
 
 ## 许可

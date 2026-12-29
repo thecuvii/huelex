@@ -38,3 +38,34 @@ bench "public nearest" {
   }
   assert(total >= 0L)
 }
+
+bench "public lookup" {
+  let names = ["Glacier Blue", "丹橘", "灰綠", "charcoal-grey", "Blue", "丁香紫", "冰川藍", "橘红"]
+  let mut i = 0
+  let mut total = 0L
+  bench_loop {
+    match lookup(names[i]) {
+      Some(color) => total += color.rgb.to_int64()
+      None => panic("Unknown name")
+    }
+    i = (i + 1) % names.length()
+  }
+  assert(total > 0L)
+}
+
+bench "public parse" {
+  let inputs = [
+    "#71aec980", "rgba(252, 77, 20, .5)", "hsl(198 45% 62%)", "hwb(210 10% 30%)",
+    "oklab(.72 -.05 -.05)", "oklch(72.15% .074 226.46)", "lab(50 25 -25)", "color(display-p3 .1 .9 .5)",
+  ]
+  let mut i = 0
+  let mut total = 0L
+  bench_loop {
+    match parse(inputs[i]) {
+      Some(color) => total += color.rgb.to_int64() + color.swatch.rgb.to_int64()
+      None => panic("Invalid color")
+    }
+    i = (i + 1) % inputs.length()
+  }
+  assert(total > 0L)
+}

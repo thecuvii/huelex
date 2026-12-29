@@ -23,6 +23,7 @@ pionc fmt --check .
 pionc check --offline --include-tests .
 pionc lint --offline .
 pionc test --offline --filter 'palette' --filter 'neighboring' .
+pionc test --offline --filter 'color inputs' --filter 'color spaces' --filter 'hex input' .
 HUELEX_EXHAUSTIVE=1 pionc test --offline --release --filter 'grid agrees' .
 ```
 
@@ -44,9 +45,9 @@ The little-endian file starts with 6,145 unsigned 16-bit offsets for a 24 × 16 
 ### Benchmark
 
 ```sh
-pionc bench --release --offline --filter 'match ' --filter 'public nearest' --samples 7 --iters 262144 .
+pionc bench --release --offline --filter 'match ' --filter 'public ' --samples 7 --iters 262144 .
 ```
 
-The two matching benchmarks include conversion and return the winning index. The public benchmark reads the returned swatch's RGB value. They use the same deterministic 24-bit input sequence. Times exclude process startup, palette initialization, hex parsing and UI work.
+The matching benchmarks and `nearest` use the same deterministic 24-bit input sequence. Only `lookup` and `parse` include string processing. Their [input sets](src/nearest_bench.pion) are fixed so repeated runs exercise the same mix of names and formats. Times exclude startup, palette initialization and UI work.
 
 See the [README benchmark](README.md#benchmark) for results and the hardware and compiler used. To compare a change, run the same command five times on each revision and compare the medians on the same machine.
