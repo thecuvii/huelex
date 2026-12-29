@@ -26,16 +26,14 @@ pionc run --offline examples/lookup -- 'Sage Green'
 ## Use it in a project
 
 ```sh
-pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.1.0
+pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.2.0
 ```
-
-The v0.1.0 tag supports RGB, hex and name lookup. For OKLCH and HSL in this checkout, use `pionc add huelex --path ../huelex` from a sibling project.
 
 ```pion
 import "huelex"
 
 pub fn main(world : World) -> Int {
-  if huelex::nearest(0x71AEC9) is Some(c) {
+  if huelex::from_css("oklch(72.15% 0.074 226.46)") is Some(c) {
     io_println(world, c.en + " · " + c.zh_hans + " · " + c.zh_hant)
   }
   if huelex::lookup("橘紅色") is Some(c) {

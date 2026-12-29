@@ -26,16 +26,14 @@ pionc run --offline examples/lookup -- 'Sage Green'
 ## 在项目中使用
 
 ```sh
-pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.1.0
+pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.2.0
 ```
-
-上面的 v0.1.0 支持 RGB、HEX 和名称查询。要使用此版本源码中的 OKLCH 和 HSL 接口，可在相邻项目中运行 `pionc add huelex --path ../huelex`。
 
 ```pion
 import "huelex"
 
 pub fn main(world : World) -> Int {
-  if huelex::nearest(0x71AEC9) is Some(c) {
+  if huelex::from_css("oklch(72.15% 0.074 226.46)") is Some(c) {
     io_println(world, c.en + " · " + c.zh_hans + " · " + c.zh_hant)
   }
   if huelex::lookup("橘紅色") is Some(c) {
