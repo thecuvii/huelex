@@ -36,5 +36,5 @@ jobs:
         env:
           HUELEX_EXHAUSTIVE: "1"
         run: |
-          pionc test --offline --release --filter "palette" --filter "worker" --filter "grid" --filter "neighboring" .
+          pionc test --offline --release --filter "palette" --filter "worker" --filter "grid" --filter "neighboring" --filter "color spaces" .
           pionc run --offline examples/lookup -- "冰川藍"

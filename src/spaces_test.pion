@@ -1,0 +1,78 @@
+test "color spaces round trip every swatch" {
+  for color in palette() {
+    let lch = color.oklch()
+    assert(lch.h >= 0.0 && lch.h < 360.0)
+    assert(require_color(from_oklch(lch.l, lch.c, lch.h)).rgb == color.rgb, color.en)
+    let hsl = color.hsl()
+    assert(hsl.h >= 0.0 && hsl.h < 360.0)
+    assert(require_color(from_hsl(hsl.h, hsl.s, hsl.l)).rgb == color.rgb, color.en)
+  }
+}
+
+test "color spaces agree with independently computed coordinates" {
+  let glacier = require_color(from_hex("#71AFC9"))
+  let lch = glacier.oklch()
+  assert((lch.l - 0.72150064).abs() < 1e-7)
+  assert((lch.c - 0.07411265).abs() < 1e-7)
+  assert((lch.h - 226.455125).abs() < 1e-5)
+  let hsl = glacier.hsl()
+  assert((hsl.h - 197.727273).abs() < 1e-5)
+  assert((hsl.s - 0.44897959).abs() < 1e-7)
+  assert((hsl.l - 0.61568627).abs() < 1e-7)
+  assert(require_color(from_oklch(0.7215, 0.0741, -133.545)).rgb == glacier.rgb)
+  assert(require_color(from_hsl(558.0, 0.45, 0.62)).rgb == glacier.rgb)
+  assert(require_color(from_hsl(-120.0, 1.0, 0.5)).rgb == 0x0000FF)
+  assert(require_color(from_oklch(0.72, 0.45, 226.45)).en == "Azure")
+  assert(require_color(from_oklch(0.7, 1e300, 140.0)).en == "Bright Green")
+}
+
+test "color spaces handle neutrals and reject invalid coordinates" {
+  for rgb in [0, 0x808080, 0xFFFFFF] {
+    let c = require_color(nearest(rgb))
+    assert(c.oklch().c == 0.0 && c.oklch().h == 0.0)
+    assert(c.hsl().s == 0.0 && c.hsl().h == 0.0)
+  }
+  assert(require_color(from_oklch(0.0, 0.3, 270.0)).rgb == 0)
+  assert(require_color(from_oklch(1.0, 0.3, 0.0)).rgb == 0xFFFFFF)
+  assert(require_color(from_hsl(137.0, 0.0, 0.5)).rgb == 0x808080)
+  assert(from_oklch(-0.1, 0.0, 0.0) is None)
+  assert(from_oklch(1.1, 0.0, 0.0) is None)
+  assert(from_oklch(0.5, -0.1, 0.0) is None)
+  assert(from_hsl(0.0, 1.1, 0.5) is None)
+  assert(from_hsl(0.0, 0.5, -0.01) is None)
+  for bad in [Double::from_bits(0x7FF8000000000000L), Double::from_bits(0x7FF0000000000000L)] {
+    assert(from_oklch(bad, 0.2, 0.0) is None)
+    assert(from_oklch(0.5, bad, 0.0) is None)
+    assert(from_oklch(0.5, 0.1, bad) is None)
+    assert(from_hsl(bad, 0.0, 0.5) is None)
+    assert(from_hsl(0.0, bad, 0.5) is None)
+    assert(from_hsl(0.0, 0.1, bad) is None)
+  }
+}
+
+test "color spaces parse CSS units, percentages and legacy HSL" {
+  for text in [
+    "#71AFC9", " HsL(198deg 45% 62%) ", "hsl(198, 45%, 62%)",
+    "hsl(.55turn 45 62)", "hsl(220grad 45% 62%)", "hsl(3.455751919rad 45 62)",
+    "oklch(72.15% 0.074 226.46)", "OKLCH(.7215 18.5% 226.46deg)",
+    "oklch(\t.7215  7.4e-2\n-133.54deg )",
+  ] {
+    assert(require_color(from_css(text)).rgb == 0x71AFC9, text)
+  }
+  assert(require_color(from_css("hsl(none 0% 50%)")).en == "Gray")
+  assert(require_color(from_css("oklch(50% none none)")).en == "Dim Gray")
+  assert(require_color(from_css("oklch(72% 50% 226.45)")).en == "Pacific Blue")
+  assert(require_color(from_css("hsl(-.5turn 100% 50%)")).rgb == 0x00FFFF)
+}
+
+test "color spaces reject malformed literals and implicit alpha loss" {
+  for text in [
+    "", "(", "hsl()", "hsl(0, 100%, 50%,)", "hsl(0 100%)", "hsl(0% 100% 50%)",
+    "hsl(90 deg 50% 60%)", "hsl(1e999 100% 50%)", "hsl(0, 100, 50)", "hsl(0, 50% 50%)",
+    "hsl(0 50% 50% / .5)", "hsl(0 50% 50%)extra", "hsl(0 50% 50%))",
+    "oklch(80%, 0.2, 80)", "oklch(50% 20% 20 / 0.5)", "oklch(50% nan 5)",
+    "oklch(50.% 0.2 20)", "oklch(40% calc(.1 + .2) 90)", "oklch(.7 .1 20%)", "#fff8",
+  ] {
+    assert(from_css(text) is None, text)
+  }
+}

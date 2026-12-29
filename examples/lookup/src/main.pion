@@ -3,13 +3,13 @@ import "huelex"
 pub fn main(world : World) -> Int {
   let args = world_args(world)
   if args.length() != 2 {
-    io_println(world, "Usage  lookup '#71AFC9' | 'Glacier Blue' | 冰川蓝 | 冰川藍")
+    io_println(world, "Usage  lookup '#71AFC9' | 'oklch(72.15% 0.074 226.46)' | 'hsl(198 45% 62%)' | 'Glacier Blue' | 冰川蓝 | 冰川藍")
     return 2
   }
   let query = args[1]
   let result = match huelex::lookup(query) {
     Some(color) => Some(color)
-    None => huelex::from_hex(query)
+    None => huelex::from_css(query)
   }
   match result {
     Some(c) => {

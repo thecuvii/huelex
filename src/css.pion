@@ -1,0 +1,71 @@
+// CSS identifiers are ASCII case-insensitive. Collapse the whitespace variants
+// to spaces while preserving token boundaries such as "20 deg".
+fn css_text(input : String) -> String {
+  let sb = StringBuilder::with_capacity(input.length())
+  for i in 0..<input.length() {
+    let c = input[i]
+    if c >= 65 && c <= 90 { sb.write_byte((c + 32).to_byte()) }
+    else if c == 9 || c == 10 || c == 12 || c == 13 { sb.write_byte(b' ') }
+    else { sb.write_byte(c.to_byte()) }
+  }
+  sb.to_string().trim()
+}
+
+fn css_number(token : String) -> Option[Double] {
+  if token.ends_with(".") || token.contains(".e") { return None }
+  let value = token.to_double()?
+  if value.is_finite() { Some(value) } else { None }
+}
+
+fn css_channel(token : String, reference : Double) -> Option[Double] {
+  if token == "none" { return Some(0.0) }
+  if token.ends_with("%") {
+    let percent = css_number(token.slice(0, token.length() - 1))?
+    return Some(percent / 100.0 * reference)
+  }
+  css_number(token)
+}
+
+fn css_angle(token : String) -> Option[Double] {
+  if token == "none" { return Some(0.0) }
+  let (suffix, turn) = if token.ends_with("deg") { (3, 360.0) }
+  else if token.ends_with("grad") { (4, 400.0) }
+  else if token.ends_with("rad") { (3, 360.0 * radians_per_degree) }
+  else if token.ends_with("turn") { (4, 1.0) }
+  else { return css_number(token) }
+  let value = css_number(token.slice(0, token.length() - suffix))?
+  Some((value % turn) / turn * 360.0)
+}
+
+/// Parse an opaque hex, hsl() or oklch() literal. Expressions and alpha are unsupported.
+pub fn from_css(input : String) -> Option[Swatch] {
+  let text = css_text(input)
+  if !text.contains("(") { return from_hex(text) }
+  let hsl = text.starts_with("hsl(")
+  if (!hsl && !text.starts_with("oklch(")) || !text.ends_with(")") { return None }
+  let body = text.slice(if hsl { 4 } else { 6 }, text.length() - 1)
+  let legacy = body.contains(",")
+  let parts : Array[String] = []
+  if legacy {
+    if !hsl { return None }
+    for field in body.split(",") { parts.push(field.trim()) }
+  } else {
+    for field in body.split(" ") {
+      if field != "" { parts.push(field) }
+    }
+  }
+  if parts.length() != 3 { return None }
+  if hsl {
+    if legacy {
+      if parts[0] == "none" || !parts[1].ends_with("%") || !parts[2].ends_with("%") { return None }
+    }
+    let h = css_angle(parts[0])?
+    let s = css_channel(parts[1], 100.0)?
+    let l = css_channel(parts[2], 100.0)?
+    return from_hsl(h, s / 100.0, l / 100.0)
+  }
+  let l = css_channel(parts[0], 1.0)?
+  let c = css_channel(parts[1], 0.4)?
+  let h = css_angle(parts[2])?
+  from_oklch(l, c, h)
+}

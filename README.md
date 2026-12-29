@@ -2,7 +2,7 @@
 
 [中文说明](README.zh-CN.md) · [Palette](src/colors.csv) · [Contributing](CONTRIBUTING.md)
 
-Give a 24-bit sRGB color a name in English, Simplified Chinese and Traditional Chinese. Look up a name to get its reference color. Huelex is a pure [Pion](https://github.com/AFK-surf/pion) library with an embedded palette and no runtime dependencies.
+Give an RGB, hex, OKLCH or HSL color a name in English, Simplified Chinese and Traditional Chinese. Look up a name to get its reference color. Huelex is a pure [Pion](https://github.com/AFK-surf/pion) library with an embedded palette and no runtime dependencies.
 
 | Input | English | 简体 | 繁體 | Reference |
 | --- | --- | --- | --- | --- |
@@ -17,6 +17,8 @@ With [Pion 0.3.1](https://github.com/AFK-surf/pion/releases/tag/v0.3.1) installe
 
 ```sh
 pionc run --offline examples/lookup -- '#71AEC9'
+pionc run --offline examples/lookup -- 'oklch(72.15% 0.074 226.46)'
+pionc run --offline examples/lookup -- 'hsl(198 45% 62%)'
 pionc run --offline examples/lookup -- '冰川藍'
 pionc run --offline examples/lookup -- 'Sage Green'
 ```
@@ -26,6 +28,8 @@ pionc run --offline examples/lookup -- 'Sage Green'
 ```sh
 pionc add huelex --git https://github.com/thecuvii/huelex.git --tag v0.1.0
 ```
+
+The v0.1.0 tag supports RGB, hex and name lookup. For OKLCH and HSL in this checkout, use `pionc add huelex --path ../huelex` from a sibling project.
 
 ```pion
 import "huelex"
@@ -50,12 +54,29 @@ Glacier Blue · 冰川蓝 · 冰川藍
 | --- | --- |
 | `nearest(rgb : Int)` | Closest swatch for `0x000000` through `0xFFFFFF` |
 | `from_hex(hex : String)` | Closest swatch for three or six hex digits, with or without `#` |
+| `from_oklch(l, c, h)` | OKLCH with lightness in [0, 1], nonnegative chroma and hue in degrees |
+| `from_hsl(h, s, l)` | HSL with hue in degrees and saturation and lightness in [0, 1] |
+| `from_css(text)` | An opaque hex, `oklch()` or `hsl()` literal |
 | `lookup(name : String)` | Swatch for a complete name or alias |
 | `palette()` | All swatches as an `ImmArray[Swatch]` |
 
-The first three functions return `Option[Swatch]`. Invalid input and unknown names return `None`. Remove alpha before passing packed colors. Hex strings with alpha are rejected.
+All matching functions return `Option[Swatch]`. Invalid input and unknown names return `None`. Remove alpha before passing packed colors. Hex strings with alpha are rejected.
 
 A `Swatch` has `rgb`, `hex`, `en`, `zh_hans`, `zh_hant` and `aliases`. Its RGB and hex values belong to the named reference. **Keep your original color** for painting, copying and export. Many nearby inputs deliberately share a name.
+
+### OKLCH and HSL
+
+```pion
+let blue = huelex::from_oklch(0.7215, 0.074, 226.46)
+let same = huelex::from_hsl(198.0, 0.45, 0.62)
+let css = huelex::from_css("hsl(198deg 45% 62%)")
+```
+
+All three match Glacier Blue. Read the reference coordinates with `c.oklch()` for `{ l, c, h }` or `c.hsl()` for `{ h, s, l }`. Numeric inputs are `Double` values. Hues wrap every 360 degrees. Grays report zero hue. OKLCH matches directly in Oklab, preserving chroma outside sRGB. Lightness 0 and 1 select black and white respectively.
+
+`from_css` accepts three space-separated channels and legacy `hsl(198, 45%, 62%)`. Following [CSS Color 4](https://www.w3.org/TR/css-color-4/) scales, HSL saturation `45` and `45%` both correspond to `0.45` in the numeric API. For OKLCH chroma, `100%` means `0.4`. Angles support bare degrees, `deg`, `grad`, `rad` and `turn`. Modern syntax treats `none` as zero. Out-of-range channels, alpha, variables and expressions return `None`.
+
+### Name lookup
 
 Name matching ignores ASCII letter case, spaces, tabs, line breaks, hyphens and underscores. It also accepts `grey` for `gray` and an optional final `色` in Chinese. The embedded indexes are read-only and can be used from Pion workers.
 

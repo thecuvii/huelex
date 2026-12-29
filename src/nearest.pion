@@ -18,11 +18,17 @@ fn project() -> ImmArray[Lab] {
 
 let points : ImmArray[Lab] = project()
 
+// Dropping the common |q|² term avoids overflow and cancellation for very
+// large OKLCH chromas. All palette points are bounded by the sRGB gamut.
+fn relative_distance(q : Lab, p : Lab) -> Double {
+  0.5 * (p.l * p.l + p.a * p.a + p.b * p.b) - (q.l * p.l + q.a * p.a + q.b * p.b)
+}
+
 fn scan(q : Lab) -> Int {
   let mut best = 0
-  let mut min_d = distance_squared(q, points[0])
+  let mut min_d = relative_distance(q, points[0])
   for i in 1..<points.length() {
-    let d = distance_squared(q, points[i])
+    let d = relative_distance(q, points[i])
     if d < min_d {
       best = i
       min_d = d
@@ -34,8 +40,9 @@ fn scan(q : Lab) -> Int {
 fn nearest_index(q : Lab) -> Int {
   let scale = steps.to_double()
   let l = (q.l * scale).floor().to_int()
-  let a = (q.a * scale).floor().to_int() + width / 2
-  let b = (q.b * scale).floor().to_int() + width / 2
+  let center = (width / 2).to_double()
+  let a = (q.a * scale + center).floor().to_int()
+  let b = (q.b * scale + center).floor().to_int()
   if l < 0 || l >= steps || a < 0 || a >= width || b < 0 || b >= width {
     return scan(q)
   }
